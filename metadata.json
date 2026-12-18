@@ -1,0 +1,6 @@
+{
+  "name": "Chobi2PDF — JPG to PDF Converter",
+  "description": "Fast, offline-capable mobile JPG to PDF converter. Pick multiple gallery photos, reorder pages, save PDFs to Downloads, and share or open instantly.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
