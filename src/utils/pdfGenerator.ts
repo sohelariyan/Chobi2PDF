@@ -1,10 +1,22 @@
 import { PDFDocument, PageSizes } from 'pdf-lib';
-import type { GeneratedPdf, MarginOption, PdfGenerationOptions, PhotoItem } from '../types/pdf';
+import type {
+  GeneratedPdf,
+  MarginOption,
+  PdfGenerationOptions,
+  PhotoItem,
+  QualityOption,
+} from '../types/pdf';
 
 const MARGIN_POINTS: Record<MarginOption, number> = {
   none: 0,
   small: 24,
   medium: 48,
+};
+
+const QUALITY_PRESETS: Record<QualityOption, { maxDim: number; jpegQuality: number }> = {
+  compact: { maxDim: 1280, jpegQuality: 0.65 },
+  balanced: { maxDim: 1650, jpegQuality: 0.78 },
+  high: { maxDim: 2200, jpegQuality: 0.88 },
 };
 
 export function formatBytes(bytes: number): string {
@@ -25,12 +37,19 @@ export function sanitizeFileName(raw: string): string {
 export async function readImageDimensions(file: File): Promise<{ width: number; height: number }> {
   if (typeof createImageBitmap === 'function') {
     try {
-      const bitmap = await createImageBitmap(file);
+      const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
       const dims = { width: bitmap.width, height: bitmap.height };
       bitmap.close();
       return dims;
     } catch {
-      // Fallback to HTMLImageElement
+      try {
+        const bitmap = await createImageBitmap(file);
+        const dims = { width: bitmap.width, height: bitmap.height };
+        bitmap.close();
+        return dims;
+      } catch {
+        // Fallback to HTMLImageElement
+      }
     }
   }
 
@@ -49,26 +68,37 @@ export async function readImageDimensions(file: File): Promise<{ width: number; 
   });
 }
 
+async function decodeImageSource(file: File): Promise<ImageBitmap | HTMLImageElement> {
+  if (typeof createImageBitmap === 'function') {
+    try {
+      return await createImageBitmap(file, { imageOrientation: 'from-image' });
+    } catch {
+      return await createImageBitmap(file);
+    }
+  }
+
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(url);
+      resolve(img);
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Failed to decode image'));
+    };
+    img.src = url;
+  });
+}
+
 async function renderNormalizedJpegBytes(
   file: File,
-  rotation: 0 | 90 | 180 | 270
+  rotation: 0 | 90 | 180 | 270,
+  qualityOption: QualityOption
 ): Promise<{ bytes: Uint8Array; width: number; height: number }> {
-  const bitmap =
-    typeof createImageBitmap === 'function'
-      ? await createImageBitmap(file)
-      : await new Promise<HTMLImageElement>((resolve, reject) => {
-          const url = URL.createObjectURL(file);
-          const img = new Image();
-          img.onload = () => {
-            URL.revokeObjectURL(url);
-            resolve(img);
-          };
-          img.onerror = () => {
-            URL.revokeObjectURL(url);
-            reject(new Error('Failed to decode image'));
-          };
-          img.src = url;
-        });
+  const { maxDim, jpegQuality } = QUALITY_PRESETS[qualityOption];
+  const bitmap = await decodeImageSource(file);
 
   const srcWidth = bitmap instanceof HTMLImageElement ? bitmap.naturalWidth : bitmap.width;
   const srcHeight = bitmap instanceof HTMLImageElement ? bitmap.naturalHeight : bitmap.height;
@@ -77,8 +107,6 @@ async function renderNormalizedJpegBytes(
   const outWidth = swap ? srcHeight : srcWidth;
   const outHeight = swap ? srcWidth : srcHeight;
 
-  // Keep ultra-large camera images sharp while protecting mobile memory
-  const maxDim = 2400;
   const scale = Math.min(1, maxDim / Math.max(outWidth, outHeight));
   const targetWidth = Math.max(1, Math.round(outWidth * scale));
   const targetHeight = Math.max(1, Math.round(outHeight * scale));
@@ -93,6 +121,8 @@ async function renderNormalizedJpegBytes(
     throw new Error('Canvas 2D context unavailable');
   }
 
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = '#FFFFFF';
   ctx.fillRect(0, 0, targetWidth, targetHeight);
 
@@ -112,7 +142,7 @@ async function renderNormalizedJpegBytes(
     canvas.toBlob(
       (b) => (b ? resolve(b) : reject(new Error('Failed to encode JPEG'))),
       'image/jpeg',
-      0.92
+      jpegQuality
     );
   });
 
@@ -137,37 +167,38 @@ export async function generatePdfFromPhotos(
   pdfDoc.setProducer('Chobi2PDF');
 
   const margin = options.pageSize === 'fit' ? 0 : MARGIN_POINTS[options.margin];
+  const originalSizeBytes = photos.reduce((sum, photo) => sum + photo.sizeBytes, 0);
 
   for (const photo of photos) {
-    const isDirectJpeg =
+    const normalized = await renderNormalizedJpegBytes(
+      photo.file,
+      photo.rotation,
+      options.quality
+    );
+
+    let embeddedImage;
+    let imgWidth = normalized.width;
+    let imgHeight = normalized.height;
+
+    const isOriginalJpeg =
       photo.rotation === 0 &&
       (photo.file.type === 'image/jpeg' || photo.file.type === 'image/jpg');
 
-    let embeddedImage;
-    let imgWidth: number;
-    let imgHeight: number;
-
-    if (isDirectJpeg) {
+    // Never inflate an already-tiny JPEG that is smaller than our re-encoded output
+    if (isOriginalJpeg && photo.file.size < normalized.bytes.byteLength) {
       try {
         const rawBytes = new Uint8Array(await photo.file.arrayBuffer());
         embeddedImage = await pdfDoc.embedJpg(rawBytes);
         imgWidth = embeddedImage.width;
         imgHeight = embeddedImage.height;
       } catch {
-        const normalized = await renderNormalizedJpegBytes(photo.file, photo.rotation);
         embeddedImage = await pdfDoc.embedJpg(normalized.bytes);
-        imgWidth = normalized.width;
-        imgHeight = normalized.height;
       }
     } else {
-      const normalized = await renderNormalizedJpegBytes(photo.file, photo.rotation);
       embeddedImage = await pdfDoc.embedJpg(normalized.bytes);
-      imgWidth = normalized.width;
-      imgHeight = normalized.height;
     }
 
     if (options.pageSize === 'fit') {
-      // Scale large pixel dimensions to comfortable PDF points (~72-144 DPI)
       const maxPt = 1200;
       const fitScale = Math.min(1, maxPt / Math.max(imgWidth, imgHeight));
       const pageW = Math.max(100, imgWidth * fitScale);
@@ -201,7 +232,7 @@ export async function generatePdfFromPhotos(
     }
   }
 
-  const pdfBytes = await pdfDoc.save();
+  const pdfBytes = await pdfDoc.save({ useObjectStreams: true });
   const safeBytes = new Uint8Array(pdfBytes);
   const blob = new Blob([safeBytes], { type: 'application/pdf' });
   const fileName = sanitizeFileName(options.fileName);
@@ -213,6 +244,7 @@ export async function generatePdfFromPhotos(
     fileName,
     pageCount: photos.length,
     sizeBytes: blob.size,
+    originalSizeBytes,
     createdAt: Date.now(),
     blob,
     url,

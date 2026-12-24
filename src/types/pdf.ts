@@ -2,6 +2,7 @@ export type Language = 'bn' | 'en';
 
 export type PageSizeOption = 'a4' | 'letter' | 'fit';
 export type MarginOption = 'none' | 'small' | 'medium';
+export type QualityOption = 'compact' | 'balanced' | 'high';
 
 export interface PhotoItem {
   id: string;
@@ -18,6 +19,7 @@ export interface PdfGenerationOptions {
   fileName: string;
   pageSize: PageSizeOption;
   margin: MarginOption;
+  quality: QualityOption;
 }
 
 export interface GeneratedPdf {
@@ -25,6 +27,7 @@ export interface GeneratedPdf {
   fileName: string;
   pageCount: number;
   sizeBytes: number;
+  originalSizeBytes: number;
   createdAt: number;
   blob: Blob;
   url: string;

@@ -24,6 +24,7 @@ import type {
   MarginOption,
   PageSizeOption,
   PhotoItem,
+  QualityOption,
   RecentPdfMeta,
 } from './types/pdf';
 import {
@@ -65,6 +66,7 @@ export default function App() {
   const [fileName, setFileName] = useState<string>(defaultDocName);
   const [pageSize, setPageSize] = useState<PageSizeOption>('a4');
   const [margin, setMargin] = useState<MarginOption>('small');
+  const [quality, setQuality] = useState<QualityOption>('balanced');
 
   const [isGenerating, setIsGenerating] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
@@ -219,6 +221,7 @@ export default function App() {
         fileName,
         pageSize,
         margin,
+        quality,
       });
 
       if (generatedPdf) {
@@ -483,6 +486,20 @@ export default function App() {
                       {t.selectedCount(generatedPdf.pageCount)}
                       <span className="mx-1.5" aria-hidden="true">·</span>
                       {formatBytes(generatedPdf.sizeBytes)}
+                      {generatedPdf.originalSizeBytes > generatedPdf.sizeBytes && (
+                        <>
+                          <span className="mx-1.5" aria-hidden="true">·</span>
+                          <span className="font-semibold text-emerald-700">
+                            {t.savedReduction(
+                              Math.round(
+                                ((generatedPdf.originalSizeBytes - generatedPdf.sizeBytes) /
+                                  generatedPdf.originalSizeBytes) *
+                                  100
+                              )
+                            )}
+                          </span>
+                        </>
+                      )}
                     </p>
                   </div>
                 </div>
@@ -610,6 +627,31 @@ export default function App() {
                     </div>
                   </div>
                 )}
+
+                <div>
+                  <span className="block text-xs font-semibold text-slate-700">
+                    {t.qualityLabel}
+                  </span>
+                  <div className="mt-1.5 grid grid-cols-3 gap-1.5 rounded-xl bg-slate-100 p-1">
+                    {(['compact', 'balanced', 'high'] as const).map((option) => (
+                      <button
+                        key={option}
+                        type="button"
+                        onClick={() => setQuality(option)}
+                        className={`min-h-[40px] rounded-lg px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          quality === option
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        {t.qualities[option]}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="mt-1.5 text-xs text-slate-500">
+                    {t.qualityHints[quality]}
+                  </p>
+                </div>
 
                 {/* Desktop primary create CTA */}
                 <button
